@@ -30,7 +30,7 @@ template :: proc(t: ^test.T) {
     defer simp.state_destroy(&S)
 
     script := `
-
+    	-- This is a simple template to copy and paste for new tests
 	`
 
     if _execute_test(t, &S, script) {

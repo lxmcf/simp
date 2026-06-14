@@ -50,6 +50,6 @@ test_variable_binding :: proc(t: ^test.T) {
     if _execute_test(t, &S, script) {
         test_case := (test_bool == true && test_string == "simp" && test_int == 1 && test_float == 1.5)
 
-        test.expectf(t, test_case, "Expected: [true, \"simp\", 1, 1.5] but got [%v, \"%v\", %v, %v]", test_bool, test_string, test_int, test_float)
+        test.expectf(t, test_case, "\nExpected: [true, \"simp\", 1, 1.5]\nGot [%v, \"%v\", %v, %v]\n", test_bool, test_string, test_int, test_float)
     }
 }

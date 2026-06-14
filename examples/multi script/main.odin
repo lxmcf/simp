@@ -51,7 +51,7 @@ main :: proc() {
     rl.InitWindow(800, 600, "SIMP: Multi-Script Example")
     rl.SetTargetFPS(60)
 
-    // This is purely for an example, would suggest an array or map
+    // This is purely for an example, would suggest an array or map if planning to add proper mod support
     script_movement: Script
     script_rainbow: Script
 
@@ -69,7 +69,6 @@ main :: proc() {
 
         rl.CloseWindow()
     }
-
 
     for !rl.WindowShouldClose() {
         delta_time_ms := f64(rl.GetFrameTime()) * 1000.0

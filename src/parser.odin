@@ -80,40 +80,51 @@ _evaluate_function_call :: proc(state: ^State, parser: ^Parser, name: string) ->
     return result, success
 }
 
-_parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok: bool) {
+_parse_statement :: proc(state: ^State, parser: ^Parser) -> bool {
     statement_index := parser.position
     token := _advance(parser)
 
     if token.type != .Ident && token.type != .LBrace && token.type != .RBrace {
-        return fmt.tprintf("Unexpected token '%s'", token.text), false
+        state.log_proc(.Fatal, fmt.tprintf("Unexpected token '%s'", token.text), token.line)
+        state.should_close = true
+        return false
     }
 
     if token.type == .LBrace {
-        return "", true
+        return true
     }
 
     #partial switch token.keyword {
     case .Put:
         evaluated_value := _parse_expression(state, parser)
         fmt.print(value_to_string(evaluated_value))
-        return "", true
+        return true
 
     case .Putln:
         evaluated_value := _parse_expression(state, parser)
         fmt.println(value_to_string(evaluated_value))
-        return "", true
+        return true
 
     case .Pull:
+        if .NoPull in state.flags {
+            state.log_proc(.Fatal, "Use of 'pull' statement is disabled by host environment flags")
+            state.should_close = true
+            return false
+        }
+
         identifier_token := _advance(parser)
         if identifier_token.type != .Ident {
-            return "Expected identifier variable after 'pull' statement", false
+            state.log_proc(.Fatal, "Expected identifier variable after 'pull' statement", token.line)
+
+            return false
         }
         destination_identifier := identifier_token.text
 
         input_buffer: [1024]u8
         read_bytes, read_error := os.read(os.stdin, input_buffer[:])
         if read_error != nil {
-            return fmt.tprintf("Failed to pull system input: %v", read_error), false
+            state.log_proc(.Fatal, fmt.tprintf("Failed to pull system input: %v", read_error), token.line)
+            return false
         }
 
         input_string := string(input_buffer[:read_bytes])
@@ -121,7 +132,7 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
         persistent_string := intern_string(state, input_string)
 
         _set_var(state, destination_identifier, persistent_string, true, statement_index)
-        return "", true
+        return true
 
     case .Sleep:
         evaluated_value := _parse_expression(state, parser)
@@ -134,7 +145,9 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
     case .Delete:
         id_token := _advance(parser)
         if id_token.type != .Ident {
-            return "Expected identifier after 'delete'", false
+            state.log_proc(.Fatal, "Expected identifier after 'delete'", id_token.line)
+            state.should_close = true
+            return false
         }
 
         target_identifier := id_token.text
@@ -163,11 +176,19 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
         } else if target_identifier in state.native_procs {
             delete_key(&state.native_procs, target_identifier)
         } else {
-            return fmt.tprintf("Cannot delete: Variable or Function '%s' does not exist", target_identifier), false
+            state.log_proc(.Fatal, fmt.tprintf("Cannot delete: Variable or Function '%s' does not exist", target_identifier), id_token.line)
+            state.should_close = true
+            return false
         }
-        return "", true
+        return true
 
     case .Exit:
+        if .NoExit in state.flags {
+            state.log_proc(.Fatal, "Use of 'exit' statement is disabled by host environment flags", token.line)
+            state.should_close = true
+            return false
+        }
+
         evaluated_value := _parse_expression(state, parser)
         if exit_code, is_valid := value_as_int(evaluated_value); is_valid {
             state.exit_value = exit_code
@@ -179,21 +200,26 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
         state.should_close = true
         state.is_exiting = true
 
-        return "", true
+        return true
 
     case .Label:
-        if _peek_ahead(parser).type == .Ident {
+        next_token := _peek_ahead(parser)
+        if next_token.type == .Ident {
             _advance(parser)
         } else {
-            return "Expected identifier after 'label'", false
+            state.log_proc(.Fatal, "Expected identifier after 'label'", next_token.line)
+            state.should_close = true
+            return false
         }
 
-        return "", true
+        return true
 
     case .Goto:
         target_token := _peek_ahead(parser)
         if target_token.type != .Ident {
-            return "Expected identifier after 'goto'", false
+            state.log_proc(.Fatal, "Expected identifier after 'goto'", target_token.line)
+            state.should_close = true
+            return false
         }
 
         target := state.jump_table[statement_index]
@@ -201,57 +227,69 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
         if target != -1 {
             parser.position = target
         } else {
-            return fmt.tprintf("Label '%s' not found", target_token.text), false
+            state.log_proc(.Fatal, fmt.tprintf("Label '%s' not found", target_token.text), target_token.line)
+            state.should_close = true
+            return false
         }
 
-        return "", true
+        return true
 
     case .Let:
         id_token := _advance(parser)
         if id_token.type != .Ident {
-            return "Expected identifier after 'let'", false
+            state.log_proc(.Fatal, "Expected identifier after 'let'", id_token.line)
+            state.should_close = true
+            return false
         }
 
         first_identifier := id_token.text
 
         if slot, exists := _get_slot(state, first_identifier); exists {
             if slot.decl_pc != statement_index {
-                return fmt.tprintf("Variable '%s' already exists and cannot be redeclared", first_identifier), false
+                state.log_proc(.Fatal, fmt.tprintf("Variable '%s' already exists and cannot be redeclared", first_identifier), id_token.line)
+                state.should_close = true
+                return false
             }
         }
 
         if _peek_ahead(parser).type == .Equals {
             _advance(parser)
             _set_var(state, first_identifier, _parse_expression(state, parser), false, statement_index)
-            return "", true
+            return true
         }
 
         _parse_assignment(state, parser, first_identifier)
 
-        return "", true
+        return true
 
     case .Const:
         identifier_token := _advance(parser)
         if identifier_token.type != .Ident {
-            return "Expected identifier after 'const'", false
+            state.log_proc(.Fatal, "Expected identifier after 'const'", identifier_token.line)
+            state.should_close = true
+            return false
         }
 
         if slot, exists := _get_slot(state, identifier_token.text); exists {
             if slot.decl_pc != statement_index {
-                return fmt.tprintf("Variable '%s' already exists and cannot be redeclared", identifier_token.text), false
+                state.log_proc(.Fatal, fmt.tprintf("Variable '%s' already exists and cannot be redeclared", identifier_token.text), identifier_token.line)
+                state.should_close = true
+                return false
             }
         }
 
-        if _peek_ahead(parser).type != .Equals {
-            return "'const' requires an assignment", false
+        next_token := _peek_ahead(parser)
+        if next_token.type != .Equals {
+            state.log_proc(.Fatal, "'const' requires an assignment", next_token.line)
+            state.should_close = true
+            return false
         }
 
         _advance(parser)
 
         evaluated_value := _parse_expression(state, parser)
         _set_var(state, identifier_token.text, evaluated_value, true, statement_index)
-
-        return "", true
+        return true
 
     case .While:
         condition_value := _parse_expression(state, parser)
@@ -269,7 +307,7 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
             }
         }
 
-        return "", true
+        return true
 
     case .For:
         has_parens := false
@@ -280,14 +318,19 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
 
         id_token := _advance(parser)
         if id_token.type != .Ident {
-            return "Expected identifier after 'for'", false
+            state.log_proc(.Fatal, "Expected identifier after 'for'", id_token.line)
+            state.should_close = true
+            return false
         }
-
         identifier := id_token.text
-        if _peek_ahead(parser).type == .Equals {
+
+        next_token := _peek_ahead(parser)
+        if next_token.type == .Equals {
             _advance(parser)
         } else {
-            return "Expected '=' after identifier in 'for' loop", false
+            state.log_proc(.Fatal, "Expected '=' after identifier in 'for' loop", next_token.line)
+            state.should_close = true
+            return false
         }
 
         start_value := _parse_expression(state, parser)
@@ -304,10 +347,12 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
         }
 
         if has_parens {
-            if _peek_ahead(parser).type == .RParen {
-                _advance(parser)
-            } else {
-                return "Expected ')' to close 'for' conditional", false
+            rparen_token := _advance(parser)
+
+            if rparen_token.type != .RParen {
+                state.log_proc(.Fatal, "Expected ')' to close loop declaration options", rparen_token.line)
+                state.should_close = true
+                return false
             }
         }
 
@@ -358,7 +403,7 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
             _set_var(state, initialization_key, DEFAULT_RETURN_VALUE)
         }
 
-        return "", true
+        return true
 
     case .Foreach:
         has_parens := false
@@ -369,7 +414,9 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
 
         key_token := _advance(parser)
         if key_token.type != .Ident {
-            return "Expected key identifier after 'foreach'", false
+            state.log_proc(.Fatal, "Expected identifier variable tracking inside 'foreach'", key_token.line)
+            state.should_close = true
+            return false
         }
 
         key_identifier := key_token.text
@@ -379,7 +426,9 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
 
         value_token := _advance(parser)
         if value_token.type != .Ident {
-            return "Expected value identifier in 'foreach' loop", false
+            state.log_proc(.Fatal, "Expected value identifier in 'foreach' loop", key_token.line)
+            state.should_close = true
+            return false
         }
 
         value_identifier := value_token.text
@@ -393,7 +442,9 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
             if _peek_ahead(parser).type == .RParen {
                 _advance(parser)
             } else {
-                return "Expected ')' to close 'foreach' conditional", false
+                state.log_proc(.Fatal, "Expected ')' to close 'foreach' conditional", key_token.line)
+                state.should_close = true
+                return false
             }
         }
 
@@ -427,7 +478,9 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
                     _set_object_value(state, keys_object, fmt.tprintf("%d", index), int(index))
                 }
             } else {
-                return "'foreach' loop requires an object, array, or string", false
+                state.log_proc(.Fatal, "'foreach' loop requires an object, array, or string", key_token.line)
+                state.should_close = true
+                return false
             }
 
             _set_var(state, keys_key, keys_object)
@@ -497,7 +550,7 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
 
             _set_var(state, initialization_key, DEFAULT_RETURN_VALUE)
         }
-        return "", true
+        return true
 
     case .Break, .Continue:
         target := state.jump_table[statement_index]
@@ -505,22 +558,29 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
             parser.position = token.keyword == .Break ? target + 1 : target
         }
 
-        return "", true
+        return true
 
     case .Function:
         name_token := _advance(parser)
         if name_token.type != .Ident {
-            return "Expected identifier for function name", false
+            state.log_proc(.Fatal, "Expected identifier for function name", name_token.line)
+            state.should_close = true
+            return false
         }
         name := name_token.text
 
         if (name in state.functions || name in state.native_procs) {
-            return fmt.tprintf("function '%s' is already defined!", name), false
+            state.log_proc(.Fatal, "function '%s' is already defined!", name_token.line)
+            state.should_close = true
+            return false
         }
 
         if _advance(parser).type != .LParen {
-            return "Expected '(' after function name", false
+            state.log_proc(.Fatal, "Expected '(' after function name", name_token.line)
+            state.should_close = true
+            return false
         }
+
         arguments := make([dynamic]string, context.temp_allocator)
         for _peek_ahead(parser).type == .Ident || _peek_ahead(parser).type == .Ellipsis {
             next_token := _advance(parser)
@@ -536,7 +596,9 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
         }
 
         if _advance(parser).type != .RParen {
-            return "Expected ')' after arguments", false
+            state.log_proc(.Fatal, "Expected ')' after arguments", name_token.line)
+            state.should_close = true
+            return false
         }
 
         if _peek_ahead(parser).type == .LBrace {
@@ -560,13 +622,13 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
             _skip_block_forward(parser)
         }
 
-        return "", true
+        return true
 
     case .Return:
         state.return_value = _parse_expression(state, parser)
         state.is_returning = true
 
-        return "", true
+        return true
 
     case .If:
         condition := _parse_expression(state, parser)
@@ -576,13 +638,13 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
             target := state.jump_table[statement_index]
 
             if _is_truthy(condition) {
-                return "", true
+                return true
             } else {
                 if target != -1 {
                     parser.position = target
-                    // If we jumped to 'else', we want to skip the keyword and the '{'
                     if state.tokens[parser.position].keyword == .Else {
                         _advance(parser) // skip 'else'
+
                         if _peek_ahead(parser).type == .LBrace {
                             _advance(parser)
                         }
@@ -591,7 +653,7 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
                     _skip_block_forward(parser)
                 }
 
-                return "", true
+                return true
             }
         } else if _peek_ahead(parser).keyword == .Then {
             _advance(parser)
@@ -608,10 +670,12 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
                 }
             }
 
-            return "", true
+            return true
         }
 
-        return "Expected '{' or 'then' after if conditional", false
+        state.log_proc(.Fatal, "Expected '{' or 'then' after if conditional", token.line)
+        state.should_close = true
+        return false
 
     case .Else:
         target := state.jump_table[statement_index]
@@ -625,7 +689,7 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
             _skip_block_forward(parser)
         }
 
-        return "", true
+        return true
 
     case .None:
         if token.type == .RBrace {
@@ -646,7 +710,7 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
                 }
             }
 
-            return "", true
+            return true
         }
 
         next_tok := _peek_ahead(parser).type
@@ -654,30 +718,38 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
 
         if is_assign {
             if token.text != "_" && !_has_var(state, token.text) {
-                return fmt.tprintf("Undeclared variable '%s'!", token.text), false
+                state.log_proc(.Fatal, fmt.tprintf("Undeclared variable '%s'!", token.text), token.line)
+                state.should_close = true
+                return false
             }
 
             _parse_assignment(state, parser, token.text)
-            return "", true
+            return true
         }
 
         if (token.text in state.native_procs) || (token.text in state.functions) {
             _, success := _evaluate_function_call(state, parser, token.text)
             if !success {
-                return fmt.tprintf("Expected '(' after '%s'", token.text), false
+                state.log_proc(.Fatal, fmt.tprintf("Expected '(' after '%s'", token.text), token.line)
+                state.should_close = true
+                return false
             }
 
-            return "", true
+            return true
         }
 
         if next_tok == .LParen {
-            return fmt.tprintf("Attempted to call unknown function '%s'", token.text), false
+            state.log_proc(.Fatal, fmt.tprintf("Attempted to call unknown function '%s'", token.text), token.line)
+            state.should_close = true
+            return false
         }
 
-        return fmt.tprintf("Unknown function or command: %s", token.text), false
+        state.log_proc(.Fatal, fmt.tprintf("Unknown function or command: %s", token.text), token.line)
+        state.should_close = true
+        return false
     }
 
-    return "", true
+    return true
 }
 
 _apply_assignment :: proc(state: ^State, operation: Token_Type, current_value: Value, right_value: Value) -> Value {
@@ -1454,16 +1526,7 @@ _call_user_function :: proc(state: ^State, parser: ^Parser, name: string, argume
             continue
         }
 
-        message, ok := _parse_statement(state, parser)
-        if !ok {
-            error_token := _peek_ahead(parser)
-
-            error := fmt.aprintf("'%s' near '%s'!", message, error_token.text)
-            state.log_proc(.Fatal, error, error_token.line)
-            delete(error)
-
-            state.should_close = true
-
+        if !_parse_statement(state, parser) {
             break
         }
 

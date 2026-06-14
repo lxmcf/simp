@@ -1,6 +1,7 @@
 package simp
 
 import "core:fmt"
+import "core:terminal/ansi"
 
 Log_Proc :: #type proc(level: Log_Level, message: string, line: int = -1)
 
@@ -17,16 +18,16 @@ default_log_proc :: proc(level: Log_Level, message: string, line: int = -1) {
     level_prefix := ""
     #partial switch level {
     case .Info:
-        level_prefix = "[INFO]  "
+        level_prefix = ansi.CSI + ansi.BOLD + ansi.SGR + "[INFO]  " + ansi.CSI + ansi.RESET + ansi.SGR
 
     case .Warning:
-        level_prefix = "[WARN]  "
+        level_prefix = ansi.CSI + ansi.FG_YELLOW + ";" + ansi.BOLD + ansi.SGR + "[WARN]  " + ansi.CSI + ansi.RESET + ansi.SGR
 
     case .Error:
-        level_prefix = "[ERROR] "
+        level_prefix = ansi.CSI + ansi.FG_RED + ";" + ansi.BOLD + ansi.SGR + "[ERROR] " + ansi.CSI + ansi.RESET + ansi.SGR
 
     case .Fatal:
-        level_prefix = "[FATAL] "
+        level_prefix = ansi.CSI + ansi.FG_BRIGHT_RED + ";" + ansi.BOLD + ansi.SGR + "[FATAL] " + ansi.CSI + ansi.RESET + ansi.SGR
     }
 
     if level == .None {

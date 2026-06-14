@@ -1,5 +1,7 @@
 package main
 
+// NOTE: This is partially clanker generated, probably look to use the ansi package
+
 Theme :: struct {
     text:        string,
     comment:     string,

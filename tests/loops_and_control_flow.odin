@@ -35,7 +35,7 @@ test_flow_if_else :: proc(t: ^test.T) {
         branch_c, _ := simp.get_user_variable(&S, "branch_c")
 
         test_case := branch_a == 1 && branch_b == 2 && branch_c == 5
-        test.expectf(t, test_case, "Expected[1, 2, 5], got [%v, %v, %v]", branch_a, branch_b, branch_c)
+        test.expectf(t, test_case, "\nExpected[1, 2, 5]\nGot [%v, %v, %v]\n", branch_a, branch_b, branch_c)
     }
 }
 
@@ -65,7 +65,7 @@ test_flow_while :: proc(t: ^test.T) {
         sum, _ := simp.get_user_variable(&S, "sum")
 
         test_case := counter == 8 && sum == 23
-        test.expectf(t, test_case, "Expected [counter = 8 and sum = 23], got [counter = %v and sum = %v]", counter, sum)
+        test.expectf(t, test_case, "\nExpected [counter = 8 and sum = 23]\nGot [counter = %v and sum = %v]\n", counter, sum)
     }
 }
 
@@ -77,19 +77,19 @@ test_flow_for_loops :: proc(t: ^test.T) {
     defer simp.state_destroy(&S)
 
     script := `
-        // Standard For Loop (1 + 2 + 3 + 4 + 5 = 15)
+        -- Standard For Loop (1 + 2 + 3 + 4 + 5 = 15)
         let sum_standard = 0
         for (i = 1 to 5) {
             sum_standard += i
         }
 
-        // Stepped For Loop (0 + 2 + 4 + 6 + 8 + 10 = 30)
+        -- Stepped For Loop (0 + 2 + 4 + 6 + 8 + 10 = 30)
         let sum_stepped = 0
         for (j = 0 to 10 step 2) {
             sum_stepped += j
         }
 
-        // Foreach Loop
+        -- Foreach Loop
         let arr = array { 10, 20, 30 }
         let foreach_sum = 0
         let last_idx = 0
@@ -108,6 +108,6 @@ test_flow_for_loops :: proc(t: ^test.T) {
 
 
         test_case := sum_standard == 15 && sum_stepped == 30 && foreach_sum == 60 && last_idx == 2
-        test.expectf(t, test_case, "Expected [standard = 15, stepped = 30, foreach = 60, last_idx = 2] Got[standard = %v, stepped = %v, foreach = %v, last_idx = %v]", sum_standard, sum_stepped, foreach_sum, last_idx)
+        test.expectf(t, test_case, "\nExpected [standard = 15, stepped = 30, foreach = 60, last_idx = 2]\nGot[standard = %v, stepped = %v, foreach = %v, last_idx = %v]\n", sum_standard, sum_stepped, foreach_sum, last_idx)
     }
 }

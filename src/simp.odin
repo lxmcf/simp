@@ -41,7 +41,7 @@ Value :: union {
     bool,
     ^Object,
     ^Array,
-    rawptr, // Intended for better SIMP -> Odin/C interop
+    rawptr, // Intended for better SIMP -> Odin/C interop... Maybe?
     ^f64,
     ^f32,
     ^int,
@@ -61,6 +61,17 @@ Function_Def :: struct {
     arguments: []string,
     position:  int,
 }
+
+// -----------------------------------------------------------------------------
+// State types
+// -----------------------------------------------------------------------------
+StateFlags :: enum {
+    NoExit,
+    NoPull,
+    NoSleep,
+}
+
+StateSet :: bit_set[StateFlags]
 
 State :: struct {
     // Scopes & Memory
@@ -93,8 +104,9 @@ State :: struct {
     is_exiting:       bool,
     exit_value:       int,
 
-    // Debug
+    // Debug and Settings
     log_proc:         Log_Proc,
+    flags:            StateSet,
 }
 
 // -----------------------------------------------------------------------------
@@ -105,7 +117,7 @@ state_get_exit_code :: proc(state: ^State) -> int {
     return state.exit_value
 }
 
-state_init :: proc(state: ^State) {
+state_init :: proc(state: ^State, flags: StateSet = {}) {
     if state.log_proc == nil {
         state.log_proc = default_log_proc
     }
@@ -118,6 +130,8 @@ state_init :: proc(state: ^State) {
 
     state.allocator = virtual.arena_allocator(&state.arena)
     append(&state.scopes, make(map[string]Variable_Slot))
+
+    state.flags = flags
 }
 
 state_destroy :: proc(state: ^State) {
@@ -244,7 +258,7 @@ state_load_file :: proc(state: ^State, filename: string) -> bool {
 }
 
 state_execute :: proc(state: ^State) {
-    for state_step(state, 0.016, 10_000_000) {
+    for state_step(state, 0.016, 100_000) {
         if state.is_sleeping && state.sleep_timer > 0 {
             sleep_duration := time.Duration(state.sleep_timer * f64(time.Millisecond))
             time.sleep(sleep_duration)
@@ -392,10 +406,7 @@ state_step :: proc(state: ^State, delta_time: f64, max_operations: int = 256) ->
             continue
         }
 
-        error_message, is_success := _parse_statement(state, &parser)
-        if !is_success {
-            error_token := _peek_ahead(&parser)
-            state.log_proc(.Fatal, error_message, error_token.line)
+        if !_parse_statement(state, &parser) {
             state.should_close = true
 
             return false

@@ -2,7 +2,6 @@ package simp
 
 import "core:strings"
 
-// We use Token_Keyword directly to avoid casting mismatches
 Block_Ref :: struct {
     type:   Token_Keyword,
     index:  int,
