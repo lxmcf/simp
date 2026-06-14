@@ -104,14 +104,23 @@ _parse_statement :: proc(state: ^State, parser: ^Parser) -> (message: string, ok
         return "", true
 
     case .Pull:
-        prompt_value := _parse_expression(state, parser)
-        fmt.print(value_to_string(prompt_value))
-        os.flush(os.stdout)
-        input_buffer: [1024]u8
-
-        if _, read_error := os.read(os.stdin, input_buffer[:]); read_error != nil {
-            return fmt.tprintf("Failed to pull text: %v", read_error), false
+        identifier_token := _advance(parser)
+        if identifier_token.type != .Ident {
+            return "Expected identifier variable after 'pull' statement", false
         }
+        destination_identifier := identifier_token.text
+
+        input_buffer: [1024]u8
+        read_bytes, read_error := os.read(os.stdin, input_buffer[:])
+        if read_error != nil {
+            return fmt.tprintf("Failed to pull system input: %v", read_error), false
+        }
+
+        input_string := string(input_buffer[:read_bytes])
+        input_string = strings.trim_right(input_string, "\r\n")
+        persistent_string := intern_string(state, input_string)
+
+        _set_var(state, destination_identifier, persistent_string, true, statement_index)
         return "", true
 
     case .Sleep:
