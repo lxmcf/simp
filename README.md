@@ -1,5 +1,11 @@
 # SIMP
 
+### ARCHIVE NOTICE
+
+---
+
+Much like every other AI slop thing; I have no interest in working on this for the foreseeable future, was fun to mess around with but ffs just use Lua.
+
 ### Description...
 
 ---
